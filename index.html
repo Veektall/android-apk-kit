@@ -75,7 +75,7 @@ h2{margin:0 0 12px;font-size:22px;letter-spacing:.08em;text-transform:uppercase}
       <button class="btn big cyan" id="playAR">Play in AR</button>
       <button class="btn big" id="play3D">Play in 3D (no camera)</button>
     </div>
-    <p class="note">My Track: draw your own circuit on the floor, then race laps. Tilt: steer by tilting the phone. Hide: the truck hides behind real objects (AR, phones with depth). Rec: record a clip to share. View includes a driver's-seat camera. In 3D: drag the screen to spin a full 360°, pinch to zoom, View button for chase, front, top and hood views. For AR: open the direct game link in Chrome on Android and install Google Play Services for AR from the Play Store. Elsewhere it uses your camera as a live background, or a 3D track.</p>
+    <p class="note">3D model: "Tesla Cybertruck" by hashikemu (Sketchfab), CC BY 4.0. My Track: draw your own circuit on the floor, then race laps. Tilt: steer by tilting the phone. Hide: the truck hides behind real objects (AR, phones with depth). Rec: record a clip to share. View includes a driver's-seat camera. In 3D: drag the screen to spin a full 360°, pinch to zoom, View button for chase, front, top and hood views. For AR: open the direct game link in Chrome on Android and install Google Play Services for AR from the Play Store. Elsewhere it uses your camera as a live background, or a 3D track.</p>
   </div></div>
 
   <div id="hud">
@@ -390,6 +390,55 @@ for(const [x,z,front] of [[1.95,1,1],[1.95,-1,1],[-1.95,1,0],[-1.95,-1,0]]){
   const w = makeWheel(); w.traverse(o=>{ if(o.isMesh) o.castShadow = true; }); pivot.add(w); model.add(pivot);
   wheels.push({pivot, w, front});
 }
+
+// ---------- real 3D model: "Tesla Cybertruck" by hashikemu (Sketchfab, CC BY 4.0) ----------
+const REAL_PARTS = [{"n":"crack","m":"glass_crack","v":11,"i":15,"o":0,"w":2},{"n":"wheel_f_1","m":"rubber","v":1818,"i":3969,"o":384,"p":[1.9811,0.4503,0.8878],"w":2},{"n":"wheel_f_-1","m":"rubber","v":1818,"i":3969,"o":66500,"p":[1.9811,0.4503,-0.8878],"w":2},{"n":"wheel_r_1","m":"rubber","v":1818,"i":3969,"o":132616,"p":[-1.7603,0.4503,0.8878],"w":2},{"n":"wheel_r_-1","m":"rubber","v":1818,"i":3969,"o":198732,"p":[-1.7603,0.4503,-0.8878],"w":2},{"n":"steer","m":"gray","v":510,"i":1272,"o":264848,"w":2},{"n":"body_1","m":"gray","v":2172,"i":4392,"o":283712,"w":2},{"n":"body_2","m":"light_f","v":86,"i":144,"o":362000,"w":2},{"n":"body_3","m":"glass","v":81,"i":174,"o":365040,"w":2},{"n":"body_4","m":"glassgray","v":78,"i":192,"o":367980,"w":2},{"n":"body_5","m":"body","v":480,"i":942,"o":370860,"w":2}];
+(async function loadReal(){
+  try{
+    const buf = await (await fetch('ct.bin')).arrayBuffer();
+    const tl = new THREE.TextureLoader();
+    const tex = u => new Promise((ok, no) => tl.load(u, t => { t.flipY = true; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; ok(t); }, undefined, no));
+    const [tMain, t1] = await Promise.all([tex('texMain.jpg'), tex('tex1.jpg')]);
+    const bodyM = new THREE.MeshStandardMaterial({roughness:.42, metalness:.25, envMapIntensity:1.1});
+    const syncPaint = () => { bodyM.color.copy(paintMat.color); bodyM.metalness = Math.min(1, paintMat.metalness + .2); bodyM.roughness = paintMat.roughness * .8; };
+    syncPaint(); setInterval(syncPaint, 400);
+    const M = {
+      body: bodyM,
+      gray: new THREE.MeshStandardMaterial({map:tMain, roughness:.7, metalness:.1}),
+      light_f: new THREE.MeshStandardMaterial({map:tMain, emissive:0xffffff, emissiveMap:tMain, emissiveIntensity:.5}),
+      glass: new THREE.MeshStandardMaterial({color:0x0c0e10, roughness:.05, metalness:.6, transparent:true, opacity:.55, depthWrite:false, side:THREE.DoubleSide}),
+      glassgray: new THREE.MeshStandardMaterial({color:0x2a2c30, roughness:.1, metalness:.5, transparent:true, opacity:.6, depthWrite:false, side:THREE.DoubleSide}),
+      glass_crack: new THREE.MeshStandardMaterial({map:t1, transparent:true, opacity:.5, depthWrite:false}),
+      rubber: new THREE.MeshStandardMaterial({map:t1, roughness:.85, metalness:.1})
+    };
+    window.__lightMat = M.light_f;
+    const real = new THREE.Group(); real.name = 'realTruck';
+    const realWheels = {};
+    for(const P of REAL_PARTS){
+      let o = P.o; const pos = new Float32Array(buf, o, P.v*3); o += P.v*12;
+      const nor = new Float32Array(buf, o, P.v*3); o += P.v*12;
+      const uv = new Float32Array(buf, o, P.v*2); o += P.v*8;
+      const idx = P.w === 2 ? new Uint16Array(buf, o, P.i) : new Uint32Array(buf, o, P.i);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos,3)); g.setAttribute('normal', new THREE.BufferAttribute(nor,3)); g.setAttribute('uv', new THREE.BufferAttribute(uv,2)); g.setIndex(new THREE.BufferAttribute(idx,1));
+      const mesh = new THREE.Mesh(g, M[P.m] || M.gray); mesh.castShadow = !/glass/.test(P.m);
+      if(P.p) realWheels[P.n] = {mesh, p:P.p}; else real.add(mesh);
+    }
+    // hide the hand-built truck, keep its lights
+    model.children.forEach(c => { if(!c.isLight && !(c.parent && c.isObject3D && headlights.some(h => h.target === c))) c.visible = false; });
+    wheels.forEach(w => { w.pivot.visible = true; w.w.visible = false; });
+    model.add(real);
+    // real wheels into the existing pivots so they still spin and steer
+    const map = {'wheel_f_1':[1.95,1], 'wheel_f_-1':[1.95,-1], 'wheel_r_1':[-1.95,1], 'wheel_r_-1':[-1.95,-1]};
+    for(const [n, W] of Object.entries(realWheels)){
+      const wh = wheels.find(w => Math.sign(w.pivot.position.x) === Math.sign(W.p[0]) && Math.sign(w.pivot.position.z) === Math.sign(W.p[2]));
+      if(!wh) continue;
+      wh.pivot.position.set(W.p[0], W.p[1], W.p[2]);
+      const g = new THREE.Group(); g.add(W.mesh); wh.pivot.add(g); wh.w = g;
+    }
+    window.__real = true; S.realModel = true; if(typeof patchWorld === 'function' && depthOK) patchWorld();
+  }catch(e){ console.warn('real model failed, keeping built-in truck', e); }
+})();
 // contact shadow
 {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
@@ -521,7 +570,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = 0; if(e.code==='KeyH') horn(false); });
 
-$('bLights').onclick = () => { S.lights = !S.lights; $('bLights').classList.toggle('on', S.lights); barMat.emissiveIntensity = S.lights ? 3 : .6; headlights.forEach(l => l.intensity = S.lights ? 6 : 0); };
+$('bLights').onclick = () => { S.lights = !S.lights; $('bLights').classList.toggle('on', S.lights); barMat.emissiveIntensity = S.lights ? 3 : .6; if(window.__lightMat) window.__lightMat.emissiveIntensity = S.lights ? 2.5 : .5; headlights.forEach(l => l.intensity = S.lights ? 6 : 0); };
 $('bMute').onclick = () => { S.muted = !S.muted; $('bMute').classList.toggle('on', S.muted); $('bMute').textContent = S.muted ? 'Muted' : 'Sound'; };
 const VIEWS = ['chase','orbit','front','top','cockpit','driver'];
 const VIEW_NAMES = {chase:'Chase cam', orbit:'360° orbit: drag to spin, pinch to zoom', front:'Front view', top:'Top view', cockpit:'Hood view', driver:'Driver seat: look through the windscreen'};
