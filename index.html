@@ -140,7 +140,15 @@ camera.position.set(0, 5, -10);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(6, 12, 4);
-scene.add(sun);
+scene.add(sun); scene.add(sun.target);
+try{
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sun.castShadow = true; sun.shadow.mapSize.set(1024,1024); sun.shadow.bias = -0.0005;
+  const env = new THREE.Scene(); env.background = new THREE.Color(0x8a96a3);
+  const lamp = (c,x,y,z,sx,sy,sz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz), new THREE.MeshBasicMaterial({color:c})); m.position.set(x,y,z); env.add(m); };
+  lamp(0xffffff,0,9,0,14,0.5,14); lamp(0xdfe8f0,10,3,0,0.5,6,14); lamp(0xdfe8f0,-10,3,0,0.5,6,14); lamp(0x2a2f36,0,-6,0,30,0.5,30);
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(env, 0.04).texture;
+}catch(e){ console.warn('env/shadow setup skipped', e); }
 addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 // world group: everything gameplay lives here in "truck meters"
@@ -157,8 +165,11 @@ function makeGroundTex(){
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40,40); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(400,400), new THREE.MeshStandardMaterial({map:makeGroundTex(), roughness:.95}));
-ground.rotation.x = -Math.PI/2;
+ground.rotation.x = -Math.PI/2; ground.receiveShadow = true;
 world.add(ground);
+// invisible shadow catcher so the truck casts a real shadow on your floor in AR
+const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(200,200), new THREE.ShadowMaterial({opacity:0.32}));
+shadowCatcher.rotation.x = -Math.PI/2; shadowCatcher.position.y = 0.002; shadowCatcher.receiveShadow = true; shadowCatcher.visible = false; world.add(shadowCatcher);
 
 // ---------- truck model ----------
 const W = 2.0;
@@ -170,7 +181,7 @@ const tailMat = new THREE.MeshStandardMaterial({color:0x550000, emissive:0xff1a1
 const tyreMat = new THREE.MeshStandardMaterial({color:0x111111, roughness:.9});
 const rimMat = new THREE.MeshStandardMaterial({color:0x7d8288, roughness:.35, metalness:.7});
 
-const hoodY = x => 1.0 + 0.3208*(2.9 - x);
+const headlights = [];
 const truck = new THREE.Group();       // position + heading
 const truckBody = new THREE.Group();   // roll / pitch
 const model = new THREE.Group();       // built along +x, rotated to face +z
@@ -178,54 +189,92 @@ truck.add(truckBody); truckBody.add(model);
 model.rotation.y = -Math.PI/2;
 world.add(truck);
 
-{ // body shell
-  const s = new THREE.Shape();
-  s.moveTo(2.9,0.5); s.lineTo(2.9,1.0); s.lineTo(0.25,1.85); s.lineTo(-2.9,1.3); s.lineTo(-2.9,0.5); s.lineTo(2.9,0.5);
-  const g = new THREE.ExtrudeGeometry(s, {depth:W, bevelEnabled:false});
-  g.translate(0,0,-W/2);
-  model.add(new THREE.Mesh(g, paintMat));
+// --- Cybertruck body: lofted faceted shell from real proportions (5.68 m long, 2.03 m wide, 1.79 m tall)
+// station: [x, yBottom, yShoulder, yTop, halfWidthBottom, halfWidthShoulder, halfWidthTop]
+const ST = [
+  [ 2.86, 0.965, 0.985, 1.000, 0.70, 0.71, 0.69],  // knife-edge nose (light bar)
+  [ 2.70, 0.55,  1.02,  1.050, 0.95, 0.985,0.84],  // chin tucks back underneath
+  [ 2.30, 0.45,  1.06,  1.175, 1.00, 1.015,0.88],
+  [ 0.30, 0.45,  1.13,  1.790, 1.00, 1.015,0.62],  // roof apex
+  [-2.62, 0.45,  1.20,  1.330, 1.00, 1.015,0.93],
+  [-2.84, 0.55,  1.20,  1.325, 0.98, 0.995,0.92],  // tailgate
+];
+function stAt(x){
+  x = Math.max(ST[ST.length-1][0], Math.min(ST[0][0], x));
+  for(let i=0;i<ST.length-1;i++){ const A=ST[i], B=ST[i+1]; if(x <= A[0] && x >= B[0]){ const t=(A[0]-x)/(A[0]-B[0]); return A.map((v,k)=>v+(B[k]-v)*t); } }
+  return ST[0];
 }
-{ // black glass hood+roof panel
-  const y1 = hoodY(2.72)+0.012, y2 = 1.85+0.012, z = W/2-0.06;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute([2.72,y1,-z, 2.72,y1,z, 0.27,y2,z, 0.27,y2,-z],3));
-  g.setIndex([0,1,2, 0,2,3]); g.computeVertexNormals();
+function ring(st){ const [x,yb,ys,yt,wb,ws,wt]=st; return [[x,yb,-wb],[x,ys,-ws],[x,yt,-wt],[x,yt,wt],[x,ys,ws],[x,yb,wb]]; }
+{
+  const pos = [], quad=(a,b,c,d)=>pos.push(...a,...b,...c, ...a,...c,...d);
+  for(let i=0;i<ST.length-1;i++){
+    const r1=ring(ST[i]), r2=ring(ST[i+1]);
+    for(let k=0;k<6;k++){ const k2=(k+1)%6; quad(r1[k],r2[k],r2[k2],r1[k2]); }
+  }
+  for(const r of [ring(ST[0]), ring(ST[ST.length-1])]) for(let k=1;k<5;k++) pos.push(...r[0],...r[k],...r[k+1]);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3)); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, paintMat); m.castShadow = true; model.add(m);
+}
+// point on the upper side facet (t: 0 shoulder → 1 roof edge), nudged outward
+function facet(x,t,sgn,off=0.008){
+  const [,yb,ys,yt,wb,ws,wt]=stAt(x); const L=Math.hypot(yt-ys, ws-wt)||1;
+  return [x, ys+(yt-ys)*t + off*(ws-wt)/L, sgn*(ws+(wt-ws)*t + off*(yt-ys)/L)];
+}
+function topPt(x,s){ const st=stAt(x); return [x, st[3]+0.006, s*st[6]]; }
+function polyMesh(poly, map, mat){
+  const sh = new THREE.Shape(); sh.moveTo(poly[0][0],poly[0][1]); poly.slice(1).forEach(p=>sh.lineTo(p[0],p[1]));
+  const g = new THREE.ShapeGeometry(sh); const P = g.attributes.position;
+  for(let i=0;i<P.count;i++){ const v = map(P.getX(i), P.getY(i)); P.setXYZ(i, v[0], v[1], v[2]); }
+  g.computeVertexNormals(); const m = new THREE.Mesh(g, mat); model.add(m); return m;
+}
+// black glass: windshield + roof (as on your model), leaving a white hood edge at the nose
+{
+  const xs = [2.52, 2.30, 1.3, 0.30, -0.1, -0.55], pos=[];
+  for(let i=0;i<xs.length-1;i++){ const a=xs[i], b=xs[i+1], s1=0.94;
+    const A=topPt(a,-s1), B=topPt(a,s1), C=topPt(b,s1), D=topPt(b,-s1); pos.push(...A,...B,...C, ...A,...C,...D); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3)); g.computeVertexNormals();
   model.add(new THREE.Mesh(g, glassMat));
 }
-function sidePoly(pts, z, mat){
-  const s = new THREE.Shape(); s.moveTo(pts[0][0],pts[0][1]); for(const p of pts.slice(1)) s.lineTo(p[0],p[1]);
-  const m = new THREE.Mesh(new THREE.ShapeGeometry(s), mat); m.position.z = z; if(z<0) { m.rotation.y = Math.PI; m.scale.x = -1; }
-  model.add(m); return m;
-}
 for(const sgn of [1,-1]){
-  const z = sgn*(W/2+0.006);
-  sidePoly([[1.35,1.22],[0.35,1.70],[-1.35,1.48],[-1.35,1.22]], z, glassMat);           // side windows
-  sidePoly([[-0.30,1.21],[-0.30,1.67],[-0.42,1.66],[-0.42,1.21]], sgn*(W/2+0.009), paintMat); // B pillar
-  // wheel arches (trapezoid with circular hole)
+  // side glass on the sloped greenhouse facet, split by the B-pillar
+  polyMesh([[1.62,0.07],[0.42,0.93],[0.30,0.93],[-0.30,0.93],[-0.30,0.07],[0.30,0.07]], (x,t)=>facet(x,t,sgn), glassMat);
+  polyMesh([[-0.44,0.07],[-0.44,0.92],[-1.50,0.80],[-1.50,0.07]], (x,t)=>facet(x,t,sgn), glassMat);
+  // dark wheel wells and angular black arch flares
   for(const cx of [1.95,-1.95]){
-    const s = new THREE.Shape();
-    s.moveTo(cx-0.82,0.32); s.lineTo(cx-0.58,0.98); s.lineTo(cx+0.58,0.98); s.lineTo(cx+0.82,0.32); s.lineTo(cx-0.82,0.32);
-    const h = new THREE.Path(); h.absarc(cx,0.42,0.5,0,Math.PI*2,true); s.holes.push(h);
-    const g = new THREE.ExtrudeGeometry(s,{depth:0.07,bevelEnabled:false});
-    const m = new THREE.Mesh(g, blackMat); m.position.z = sgn>0 ? W/2-0.01 : -W/2-0.06; model.add(m);
+    const well = new THREE.Mesh(new THREE.CircleGeometry(0.5,28), blackMat); well.position.set(cx,0.45,sgn*1.022); if(sgn<0) well.rotation.y=Math.PI; model.add(well);
+    const sh = new THREE.Shape();
+    sh.moveTo(cx-0.84,0.40); sh.lineTo(cx-0.60,0.99); sh.lineTo(cx+0.60,0.99); sh.lineTo(cx+0.84,0.40); sh.lineTo(cx-0.84,0.40);
+    const h = new THREE.Path(); h.absarc(cx,0.45,0.5,0,Math.PI*2,true); sh.holes.push(h);
+    const g = new THREE.ExtrudeGeometry(sh,{depth:0.06,bevelEnabled:false});
+    const m = new THREE.Mesh(g, blackMat); m.position.z = sgn>0 ? 1.0 : -1.06; m.castShadow = true; model.add(m);
   }
-  // mirror
-  const mir = new THREE.Mesh(new THREE.BoxGeometry(0.22,0.14,0.12), paintMat); mir.position.set(1.22,1.3,sgn*(W/2+0.07)); model.add(mir);
-  // panel seams
-  const zz = sgn*(W/2+0.004), pts = [];
-  const seg = (a,b) => pts.push(a[0],a[1],zz,b[0],b[1],zz);
-  seg([1.38,0.68],[1.38,1.2]); seg([-0.36,0.68],[-0.36,1.2]); seg([-1.4,0.68],[-1.4,1.2]);
-  seg([1.38,0.68],[-1.4,0.68]); seg([1.38,1.2],[-1.4,1.2]);
-  seg([0.9,1.05],[0.7,1.05]); seg([-0.8,1.05],[-1.0,1.05]); // handles
+  // mirror on a stalk at the base of the A-pillar
+  const mp = facet(1.28,0.12,sgn,0); const mir = new THREE.Mesh(new THREE.BoxGeometry(0.24,0.13,0.10), paintMat);
+  mir.position.set(mp[0], mp[1]+0.04, mp[2]+sgn*0.13); model.add(mir);
+  const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.04,0.12), blackMat); stalk.position.set(mp[0], mp[1]+0.02, mp[2]+sgn*0.06); model.add(stalk);
+  // door seams and flush handles on the lower side
+  const zz = sgn*1.019, pts = [];
+  const top = x => stAt(x)[2]-0.012;
+  const seg = (x1,y1,x2,y2) => pts.push(x1,y1,zz,x2,y2,zz);
+  seg(1.42,0.70,1.42,top(1.42)); seg(-0.37,0.70,-0.37,top(-0.37)); seg(-1.48,0.70,-1.48,top(-1.48));
+  seg(1.42,0.70,-1.48,0.70); seg(-2.62,0.70,-2.62,top(-2.62));
+  seg(0.95,1.0,0.72,1.0); seg(-0.78,1.02,-1.01,1.02);
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts,3));
-  model.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color:0x6a6c70})));
+  model.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color:0x5c5e62})));
 }
-{ // cladding, bumper, light bars
-  const clad = new THREE.Mesh(new THREE.BoxGeometry(5.9,0.24,W+0.06), blackMat); clad.position.set(0,0.56,0); model.add(clad);
-  const bump = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.36,W-0.02), blackMat); bump.position.set(2.93,0.66,0); model.add(bump);
-  const rbump = bump.clone(); rbump.position.x = -2.93; model.add(rbump);
-  const fbar = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.05,W-0.06), barMat); fbar.position.set(2.93,0.97,0); model.add(fbar);
-  const rbar = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.06,W-0.06), tailMat); rbar.position.set(-2.93,1.24,0); model.add(rbar);
+{ // cladding, chin, bumpers, light bars
+  const clad = new THREE.Mesh(new THREE.BoxGeometry(5.42,0.25,2.07), blackMat); clad.position.set(-0.12,0.565,0); clad.castShadow = true; model.add(clad);
+  // black chin plate on the tucked-under front face
+  const chinPts = [[0.55,-1],[0.55,1],[0.76,1],[0.76,-1]].map(([y,s])=>{ const t=(y-0.55)/0.42, x=2.70+0.16*t+0.012, w=(0.95-0.25*t)*s; return [x,y,w]; });
+  { const g = new THREE.BufferGeometry(); const [A,B,C,D]=chinPts; g.setAttribute('position', new THREE.Float32BufferAttribute([...A,...B,...C,...A,...C,...D],3)); g.computeVertexNormals(); model.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({color:0x1a1b1d, roughness:.8, side:THREE.DoubleSide}))); }
+  const fbar = new THREE.Mesh(new THREE.BoxGeometry(0.03,0.035,1.40), barMat); fbar.position.set(2.868,0.983,0); model.add(fbar);
+  const rb = new THREE.Mesh(new THREE.BoxGeometry(0.1,0.28,1.96), blackMat); rb.position.set(-2.85,0.62,0); model.add(rb);
+  const rbar = new THREE.Mesh(new THREE.BoxGeometry(0.03,0.045,1.86), tailMat); rbar.position.set(-2.853,1.285,0); model.add(rbar);
+  // headlight beams (on with Lights)
+  for(const z of [-0.5,0.5]){
+    const sl = new THREE.SpotLight(0xfff4e0, 0, 0, 0.42, 0.6, 0); sl.position.set(2.9,0.98,z); sl.target.position.set(9,0,z*1.6);
+    model.add(sl); model.add(sl.target); headlights.push(sl);
+  }
 }
 // wheels
 const wheels = [];
@@ -243,8 +292,8 @@ function makeWheel(){
   return g;
 }
 for(const [x,z,front] of [[1.95,1,1],[1.95,-1,1],[-1.95,1,0],[-1.95,-1,0]]){
-  const pivot = new THREE.Group(); pivot.position.set(x,0.42,z*(W/2-0.02));
-  const w = makeWheel(); pivot.add(w); model.add(pivot);
+  const pivot = new THREE.Group(); pivot.position.set(x,0.42,z*0.97);
+  const w = makeWheel(); w.traverse(o=>{ if(o.isMesh) o.castShadow = true; }); pivot.add(w); model.add(pivot);
   wheels.push({pivot, w, front});
 }
 // contact shadow
@@ -374,12 +423,13 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = 0; if(e.code==='KeyH') horn(false); });
 
-$('bLights').onclick = () => { S.lights = !S.lights; $('bLights').classList.toggle('on', S.lights); barMat.emissiveIntensity = S.lights ? 3 : .6; };
+$('bLights').onclick = () => { S.lights = !S.lights; $('bLights').classList.toggle('on', S.lights); barMat.emissiveIntensity = S.lights ? 3 : .6; headlights.forEach(l => l.intensity = S.lights ? 6 : 0); };
 $('bMute').onclick = () => { S.muted = !S.muted; $('bMute').classList.toggle('on', S.muted); $('bMute').textContent = S.muted ? 'Muted' : 'Sound'; };
 const VIEWS = ['chase','orbit','front','top','cockpit'];
 const VIEW_NAMES = {chase:'Chase cam', orbit:'360° orbit: drag to spin, pinch to zoom', front:'Front view', top:'Top view', cockpit:'Hood view'};
 $('bCam').onclick = () => { S.cam = VIEWS[(VIEWS.indexOf(S.cam)+1) % VIEWS.length]; if(S.cam==='orbit'){ orbit.yaw = S.h + Math.PI; } status(VIEW_NAMES[S.cam]); $('bCam').textContent = S.cam==='orbit' ? '360°' : 'View'; };
-$('bSize').onclick = () => { S.life = !S.life; $('bSize').textContent = S.life ? 'Life' : 'Toy'; applyScale(); };
+const SIZES = [['Toy',0.045],['Small',0.1],['Medium',0.25],['Big',0.5],['Life',1]]; S.size = 0;
+$('bSize').onclick = () => { S.size = (S.size+1) % SIZES.length; $('bSize').textContent = SIZES[S.size][0]; applyScale(); status('Size: '+SIZES[S.size][0]+(S.size===4?' (real 5.7 m truck)':'')); };
 $('bPlace').onclick = () => { if(S.view === 'xr'){ S.placed = false; world.visible = false; $('hint').style.display = 'block'; } resetRun(); };
 $('bPause').onclick = () => pause();
 $('resume').onclick = () => { $('pause').style.display = 'none'; S.state = 'play'; };
@@ -387,7 +437,7 @@ $('restart').onclick = () => { $('pause').style.display = 'none'; resetRun(); S.
 $('retry').onclick = () => { $('results').style.display = 'none'; resetRun(); S.state = 'play'; };
 $('toMenu').onclick = $('toMenu2').onclick = () => exitToMenu();
 function pause(){ if(S.state !== 'play') return; S.state = 'paused'; $('pause').style.display = 'flex'; }
-function applyScale(){ const s = S.view === 'xr' ? (S.life ? 1 : TOY) : 1; world.scale.setScalar(s); }
+function applyScale(){ const s = S.view === 'xr' ? SIZES[S.size||0][1] : 1; world.scale.setScalar(s); }
 function status(msg){ const s = $('status'); s.textContent = msg; s.style.display = 'block'; clearTimeout(status.t); status.t = setTimeout(()=>s.style.display='none', msg.length > 60 ? 9000 : 4500); }
 
 // ---------- modes ----------
@@ -398,7 +448,7 @@ reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
 function enterGame(view){
   S.view = view; S.state = 'play'; S.cam = 'chase'; $('bCam').textContent = 'View';
   $('menu').style.display = 'none'; $('hud').style.display = 'block';
-  ground.visible = view === '3d';
+  ground.visible = view === '3d'; shadowCatcher.visible = view !== '3d';
   scene.background = view === '3d' ? new THREE.Color(0x0b1118) : null;
   scene.fog = view === '3d' ? new THREE.Fog(0x0b1118, 40, 140) : null;
   $('bSize').style.display = view === 'xr' ? '' : 'none';
@@ -456,7 +506,7 @@ $('playAR').onclick = async () => {
 };
 
 // ---------- physics ----------
-const tmpV = new THREE.Vector3();
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 function physics(dt){
   const gas = input.gas || keys.ArrowUp || keys.KeyW ? 1 : 0;
   const brk = input.brk || keys.ArrowDown || keys.KeyS || keys.Space ? 1 : 0;
@@ -517,7 +567,7 @@ function gameplay(dt){
       if(!c.hit){
         const l = localOf(c.o);
         if(Math.abs(l.x) < 1.35 && Math.abs(l.z) < 3.15){
-          c.hit = true; S.penalties++; status('Cone hit! +2s');
+          c.hit = true; S.penalties++; status('Cone hit! +2s'); buzz(60);
           c.vx = S.vx*0.6 + (Math.random()-.5)*3; c.vz = S.vz*0.6 + (Math.random()-.5)*3; c.vy = 3 + Math.random()*2; c.rx = 6 + Math.random()*6;
         }
       } else {
@@ -537,7 +587,7 @@ function gameplay(dt){
     for(let i=coins.length-1;i>=0;i--){
       const m = coins[i]; m.rotation.y += dt*3;
       if(Math.hypot(m.position.x - truck.position.x, m.position.z - truck.position.z) < 2.6){
-        props.remove(m); coins.splice(i,1); S.score++; spawnCoin(); beep(880 + S.score*10);
+        props.remove(m); coins.splice(i,1); S.score++; buzz(25); spawnCoin(); beep(880 + S.score*10);
       }
     }
     if(S.timer <= 0){
@@ -547,6 +597,7 @@ function gameplay(dt){
   }
   updateInfo();
 }
+function buzz(ms){ try{ navigator.vibrate && navigator.vibrate(ms); }catch(e){} }
 function beep(f){ if(!actx || S.muted) return; const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; o.type = 'sine'; g.gain.setValueAtTime(0.12, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.18); o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.2); }
 function showResults(t, v, s){ S.state = 'results'; $('rTitle').textContent = t; $('rVal').textContent = v; $('rSub').textContent = s; $('results').style.display = 'flex'; }
 
@@ -605,6 +656,8 @@ renderer.setAnimationLoop((t, frame) => {
   }
   if(S.state === 'play' && S.placed){ physics(dt); gameplay(dt); }
   else if(actx && gain) gain.gain.setTargetAtTime(0, actx.currentTime, 0.05);
+  { const sc = world.scale.x, wp = truck.getWorldPosition(tmpV2); sun.target.position.copy(wp); sun.position.set(wp.x+5*sc, wp.y+11*sc, wp.z+3*sc);
+    const c = sun.shadow.camera, e = 7*sc; if(c.right !== e){ c.left=-e; c.right=e; c.top=e; c.bottom=-e; c.near=0.5*sc; c.far=30*sc; c.updateProjectionMatrix(); } }
   for(const s of skids){ if(s.t > 0){ s.t -= dt; s.m.material.opacity = Math.max(0, s.t/6)*0.55; if(s.t <= 0) s.m.visible = false; } }
   for(const d of dust){ if(d.t > 0){ d.t -= dt*1.4; d.m.position.x += d.vx*dt; d.m.position.y += d.vy*dt; d.m.position.z += d.vz*dt; d.m.scale.setScalar(1 + (1-d.t)*2.5); d.m.material.opacity = Math.max(0,d.t)*0.45; if(d.t <= 0) d.m.visible = false; } }
   if(S.state === 'menu' && !renderer.xr.isPresenting){ S.cam = 'orbit'; orbit.yaw += dt*0.35; orbit.pitch = 0.3; orbit.dist = 9; }
