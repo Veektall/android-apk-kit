@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Cybertruck AR Drive</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#05070a;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#e8f6ff;touch-action:none}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;display:none;z-index:0}
+canvas{position:fixed;inset:0;z-index:1;display:block}
+#ui{position:fixed;inset:0;z-index:2;pointer-events:none}
+#ui>*{pointer-events:auto}
+.glass{background:rgba(10,16,24,.62);border:1px solid rgba(120,230,255,.25);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:14px}
+.btn{font:700 13px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#e8f6ff;background:rgba(20,30,42,.75);border:1px solid rgba(120,230,255,.35);border-radius:10px;padding:10px 14px;cursor:pointer}
+.btn.on,.btn:active{background:#18d6ff;color:#041018;border-color:#18d6ff}
+.btn.big{font-size:17px;padding:16px 22px;width:100%}
+.btn.cyan{background:#18d6ff;color:#041018;border-color:#18d6ff}
+.screen{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:18px;background:linear-gradient(180deg,rgba(3,6,10,0) 0%,rgba(3,6,10,.55) 45%,rgba(3,6,10,.9) 100%)}
+.panel{width:min(440px,100%);max-height:100%;overflow:auto;padding:22px}
+h1{margin:0 0 4px;font-size:30px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;font-style:italic;clip-path:polygon(0 0,100% 0,96% 100%,0 100%)}
+h1 span{color:#18d6ff}
+h2{margin:0 0 12px;font-size:22px;letter-spacing:.08em;text-transform:uppercase}
+.sub{opacity:.75;font-size:13px;margin:0 0 14px}
+.lbl{font-size:12px;letter-spacing:.14em;text-transform:uppercase;opacity:.6;margin:14px 0 6px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row .btn{flex:1}
+.sw{width:38px;height:38px;border-radius:50%;border:2px solid rgba(255,255,255,.25);cursor:pointer}
+.sw.on{border-color:#18d6ff;box-shadow:0 0 0 3px rgba(24,214,255,.35)}
+.thumb{display:flex;gap:12px;align-items:center;margin:10px 0 4px}
+.thumb img{width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid rgba(120,230,255,.3)}
+.note{font-size:12px;opacity:.6;margin-top:14px;line-height:1.45}
+#hud{display:none}
+#top{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+#speedo{padding:8px 14px;min-width:120px}
+#spd{font-size:34px;font-weight:900;font-style:italic;line-height:1}
+#spdu{font-size:12px;letter-spacing:.2em;opacity:.6}
+#gear{font-size:13px;font-weight:800;color:#18d6ff}
+#info{padding:8px 12px;text-align:center;font-size:13px;font-weight:700;min-width:120px}
+#info b{display:block;font-size:22px;color:#18d6ff}
+#tb{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+#tb .row{justify-content:flex-end}
+#tb .btn{padding:8px 10px;font-size:12px;flex:0 0 auto}
+#status{position:fixed;top:calc(84px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:7px 12px;font-size:12px;text-align:center;max-width:90vw;display:none}
+#controls{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none}
+#controls>div{display:flex;gap:12px;pointer-events:auto}
+.pad{width:78px;height:78px;border-radius:18px;display:flex;align-items:center;justify-content:center;font:900 26px system-ui;color:#e8f6ff;background:rgba(15,24,34,.6);border:1px solid rgba(120,230,255,.35);backdrop-filter:blur(8px);touch-action:none}
+.pad.down{background:#18d6ff;color:#041018}
+#gas{height:120px;width:84px;font-size:15px;letter-spacing:.1em}
+#brk{height:90px;width:84px;font-size:13px;letter-spacing:.06em}
+#gas.down{background:#3cff9e;border-color:#3cff9e}
+#brk.down{background:#ff4d5e;border-color:#ff4d5e;color:#fff}
+#hint{position:fixed;bottom:150px;left:50%;transform:translateX(-50%);padding:10px 14px;font-size:14px;font-weight:700;display:none;text-align:center}
+#pause,#results{display:none}
+.big-num{font-size:46px;font-weight:900;font-style:italic;color:#18d6ff;margin:6px 0}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<div id="ui">
+  <div id="menu" class="screen"><div class="panel glass">
+    <h1>Cyber<span>truck</span> AR</h1>
+    <p class="sub">Drive your truck on your real floor, through your camera.</p>
+    <div class="thumb"><img src="camera_820779969184947154-8dede6f54643.jpg" alt="Your truck"><div style="font-size:13px;opacity:.8">Modelled on <b>your truck</b>: white panels, black glass roof, grey alloys.</div></div>
+    <div class="lbl">Mode</div>
+    <div class="row" id="modes"><button class="btn on" data-m="free">Free Drive</button><button class="btn" data-m="slalom">Cone Slalom</button><button class="btn" data-m="coins">Coin Rush</button></div>
+    <div class="lbl">Paint</div>
+    <div class="row" id="paints" style="flex-wrap:nowrap;justify-content:space-between"></div>
+    <div class="lbl">Play</div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn big cyan" id="playAR">Play in AR</button>
+      <button class="btn big" id="play3D">Play in 3D (no camera)</button>
+    </div>
+    <p class="note">In 3D: drag the screen to spin a full 360°, pinch to zoom, View button for chase, front, top and hood views. For AR: open the direct game link in Chrome on Android and install Google Play Services for AR from the Play Store. Elsewhere it uses your camera as a live background, or a 3D track.</p>
+  </div></div>
+
+  <div id="hud">
+    <div id="top">
+      <div id="speedo" class="glass"><div id="spd">0</div><div id="spdu">KM/H · <span id="gear">D</span></div></div>
+      <div id="info" class="glass"><span id="infoL">FREE DRIVE</span><b id="infoV">—</b></div>
+      <div id="tb">
+        <div class="row"><button class="btn" id="bLights">Lights</button><button class="btn" id="bHorn">Horn</button><button class="btn" id="bPause">II</button></div>
+        <div class="row"><button class="btn" id="bPlace">Re-place</button><button class="btn" id="bCam">View</button><button class="btn" id="bSize">Toy</button><button class="btn" id="bMute">Sound</button></div>
+      </div>
+    </div>
+    <div id="status" class="glass"></div>
+    <div id="hint" class="glass">Point at the floor, then tap to place your truck</div>
+    <div id="controls">
+      <div><div class="pad" id="left">◀</div><div class="pad" id="right">▶</div></div>
+      <div style="align-items:flex-end"><div class="pad" id="brk">BRAKE<br>REV</div><div class="pad" id="gas">GAS</div></div>
+    </div>
+  </div>
+
+  <div id="pause" class="screen"><div class="panel glass" style="text-align:center">
+    <h2>Paused</h2>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn big cyan" id="resume">Resume</button>
+      <button class="btn big" id="restart">Restart run</button>
+      <button class="btn big" id="toMenu">Main menu</button>
+    </div>
+  </div></div>
+
+  <div id="results" class="screen"><div class="panel glass" style="text-align:center">
+    <h2 id="rTitle">Finished</h2>
+    <div class="big-num" id="rVal">0</div>
+    <div id="rSub" style="opacity:.75;font-size:14px"></div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
+      <button class="btn big cyan" id="retry">Retry</button>
+      <button class="btn big" id="toMenu2">Main menu</button>
+    </div>
+  </div></div>
+</div>
+
+<script src="https://unpkg.com/three@0.159.0/build/three.min.js"></script>
+<script>
+(() => {
+
+const $ = id => document.getElementById(id);
+const ui = $('ui');
+
+// ---------- renderer / scene ----------
+let renderer;
+try { renderer = new THREE.WebGLRenderer({antialias:true, alpha:true}); }
+catch(e){
+  console.warn('WebGL unavailable', e);
+  renderer = {domElement:document.createElement('canvas'), outputColorSpace:'',
+    xr:{enabled:false, isPresenting:false, setReferenceSpaceType(){}, setSession:async()=>{}, getReferenceSpace(){ return null; }},
+    setPixelRatio(){}, setSize(){}, setClearColor(){}, render(){},
+    setAnimationLoop(f){ const l = t => { f(t, null); requestAnimationFrame(l); }; requestAnimationFrame(l); }};
+  const n = document.querySelector('.note'); if(n) n.textContent = '3D graphics (WebGL) are not available in this browser, so the truck cannot be drawn here. ' + n.textContent;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.xr.enabled = true;
+document.body.insertBefore(renderer.domElement, ui);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.01, 500);
+camera.position.set(0, 5, -10);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(6, 12, 4);
+scene.add(sun);
+addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// world group: everything gameplay lives here in "truck meters"
+const world = new THREE.Group();
+scene.add(world);
+
+// ground for 3D mode
+function makeGroundTex(){
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#2b2f35'; g.fillRect(0,0,256,256);
+  for(let i=0;i<3000;i++){ const v = 30+Math.random()*40|0; g.fillStyle=`rgb(${v},${v+2},${v+6})`; g.fillRect(Math.random()*256,Math.random()*256,2,2); }
+  g.strokeStyle='rgba(24,214,255,.25)'; g.lineWidth=2; g.strokeRect(0,0,256,256);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40,40); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400,400), new THREE.MeshStandardMaterial({map:makeGroundTex(), roughness:.95}));
+ground.rotation.x = -Math.PI/2;
+world.add(ground);
+
+// ---------- truck model ----------
+const W = 2.0;
+const paintMat = new THREE.MeshStandardMaterial({color:0xECEBE6, roughness:.55, metalness:.05, flatShading:true, side:THREE.DoubleSide});
+const blackMat = new THREE.MeshStandardMaterial({color:0x1a1b1d, roughness:.8});
+const glassMat = new THREE.MeshStandardMaterial({color:0x0b0c0e, roughness:.08, metalness:.6, side:THREE.DoubleSide});
+const barMat = new THREE.MeshStandardMaterial({color:0xffffff, emissive:0xfff4e0, emissiveIntensity:.6});
+const tailMat = new THREE.MeshStandardMaterial({color:0x550000, emissive:0xff1a1a, emissiveIntensity:.5});
+const tyreMat = new THREE.MeshStandardMaterial({color:0x111111, roughness:.9});
+const rimMat = new THREE.MeshStandardMaterial({color:0x7d8288, roughness:.35, metalness:.7});
+
+const hoodY = x => 1.0 + 0.3208*(2.9 - x);
+const truck = new THREE.Group();       // position + heading
+const truckBody = new THREE.Group();   // roll / pitch
+const model = new THREE.Group();       // built along +x, rotated to face +z
+truck.add(truckBody); truckBody.add(model);
+model.rotation.y = -Math.PI/2;
+world.add(truck);
+
+{ // body shell
+  const s = new THREE.Shape();
+  s.moveTo(2.9,0.5); s.lineTo(2.9,1.0); s.lineTo(0.25,1.85); s.lineTo(-2.9,1.3); s.lineTo(-2.9,0.5); s.lineTo(2.9,0.5);
+  const g = new THREE.ExtrudeGeometry(s, {depth:W, bevelEnabled:false});
+  g.translate(0,0,-W/2);
+  model.add(new THREE.Mesh(g, paintMat));
+}
+{ // black glass hood+roof panel
+  const y1 = hoodY(2.72)+0.012, y2 = 1.85+0.012, z = W/2-0.06;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([2.72,y1,-z, 2.72,y1,z, 0.27,y2,z, 0.27,y2,-z],3));
+  g.setIndex([0,1,2, 0,2,3]); g.computeVertexNormals();
+  model.add(new THREE.Mesh(g, glassMat));
+}
+function sidePoly(pts, z, mat){
+  const s = new THREE.Shape(); s.moveTo(pts[0][0],pts[0][1]); for(const p of pts.slice(1)) s.lineTo(p[0],p[1]);
+  const m = new THREE.Mesh(new THREE.ShapeGeometry(s), mat); m.position.z = z; if(z<0) { m.rotation.y = Math.PI; m.scale.x = -1; }
+  model.add(m); return m;
+}
+for(const sgn of [1,-1]){
+  const z = sgn*(W/2+0.006);
+  sidePoly([[1.35,1.22],[0.35,1.70],[-1.35,1.48],[-1.35,1.22]], z, glassMat);           // side windows
+  sidePoly([[-0.30,1.21],[-0.30,1.67],[-0.42,1.66],[-0.42,1.21]], sgn*(W/2+0.009), paintMat); // B pillar
+  // wheel arches (trapezoid with circular hole)
+  for(const cx of [1.95,-1.95]){
+    const s = new THREE.Shape();
+    s.moveTo(cx-0.82,0.32); s.lineTo(cx-0.58,0.98); s.lineTo(cx+0.58,0.98); s.lineTo(cx+0.82,0.32); s.lineTo(cx-0.82,0.32);
+    const h = new THREE.Path(); h.absarc(cx,0.42,0.5,0,Math.PI*2,true); s.holes.push(h);
+    const g = new THREE.ExtrudeGeometry(s,{depth:0.07,bevelEnabled:false});
+    const m = new THREE.Mesh(g, blackMat); m.position.z = sgn>0 ? W/2-0.01 : -W/2-0.06; model.add(m);
+  }
+  // mirror
+  const mir = new THREE.Mesh(new THREE.BoxGeometry(0.22,0.14,0.12), paintMat); mir.position.set(1.22,1.3,sgn*(W/2+0.07)); model.add(mir);
+  // panel seams
+  const zz = sgn*(W/2+0.004), pts = [];
+  const seg = (a,b) => pts.push(a[0],a[1],zz,b[0],b[1],zz);
+  seg([1.38,0.68],[1.38,1.2]); seg([-0.36,0.68],[-0.36,1.2]); seg([-1.4,0.68],[-1.4,1.2]);
+  seg([1.38,0.68],[-1.4,0.68]); seg([1.38,1.2],[-1.4,1.2]);
+  seg([0.9,1.05],[0.7,1.05]); seg([-0.8,1.05],[-1.0,1.05]); // handles
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts,3));
+  model.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color:0x6a6c70})));
+}
+{ // cladding, bumper, light bars
+  const clad = new THREE.Mesh(new THREE.BoxGeometry(5.9,0.24,W+0.06), blackMat); clad.position.set(0,0.56,0); model.add(clad);
+  const bump = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.36,W-0.02), blackMat); bump.position.set(2.93,0.66,0); model.add(bump);
+  const rbump = bump.clone(); rbump.position.x = -2.93; model.add(rbump);
+  const fbar = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.05,W-0.06), barMat); fbar.position.set(2.93,0.97,0); model.add(fbar);
+  const rbar = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.06,W-0.06), tailMat); rbar.position.set(-2.93,1.24,0); model.add(rbar);
+}
+// wheels
+const wheels = [];
+function makeWheel(){
+  const g = new THREE.Group();
+  const tyre = new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.28,28), tyreMat); tyre.rotation.x = Math.PI/2; g.add(tyre);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.29,0.29,0.29,24), rimMat); rim.rotation.x = Math.PI/2; g.add(rim);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.31,12), blackMat); hub.rotation.x = Math.PI/2; g.add(hub);
+  for(let i=0;i<10;i++){
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.27,0.04), new THREE.MeshStandardMaterial({color:0x2a2c30}));
+    sp.position.y = 0.0; sp.geometry.translate(0,0.14,0); sp.rotation.z = i*Math.PI/5 + (i%2?0.12:0);
+    const holder = new THREE.Group(); holder.add(sp);
+    for(const zs of [0.15,-0.15]){ const c = holder.clone(); c.position.z = zs; g.add(c); }
+  }
+  return g;
+}
+for(const [x,z,front] of [[1.95,1,1],[1.95,-1,1],[-1.95,1,0],[-1.95,-1,0]]){
+  const pivot = new THREE.Group(); pivot.position.set(x,0.42,z*(W/2-0.02));
+  const w = makeWheel(); pivot.add(w); model.add(pivot);
+  wheels.push({pivot, w, front});
+}
+// contact shadow
+{
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64,64,10,64,64,64); gr.addColorStop(0,'rgba(0,0,0,.6)'); gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0,0,128,128);
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(3.2,6.8), new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c), transparent:true, depthWrite:false}));
+  sh.rotation.x = -Math.PI/2; sh.position.y = 0.01; truck.add(sh);
+}
+
+// ---------- paint ----------
+const PAINTS = [
+  {n:'White', c:0xECEBE6, m:.05, r:.55, css:'#ECEBE6'},
+  {n:'Stainless', c:0xb9bdc2, m:.9, r:.32, css:'linear-gradient(135deg,#e5e8ec,#8d939a)'},
+  {n:'Matte Black', c:0x1c1d20, m:.2, r:.85, css:'#1c1d20'},
+  {n:'Electric Blue', c:0x1f6bff, m:.4, r:.4, css:'#1f6bff'},
+  {n:'Red', c:0xd21f2d, m:.3, r:.45, css:'#d21f2d'},
+];
+const pRow = $('paints');
+PAINTS.forEach((p,i) => {
+  const d = document.createElement('div'); d.className = 'sw'+(i?'':' on'); d.style.background = p.css; d.title = p.n;
+  d.onclick = () => { [...pRow.children].forEach(x=>x.classList.remove('on')); d.classList.add('on'); paintMat.color.setHex(p.c); paintMat.metalness = p.m; paintMat.roughness = p.r; };
+  pRow.appendChild(d);
+});
+
+// ---------- props: cones, coins, skids ----------
+const coneMat = new THREE.MeshStandardMaterial({color:0xff6a00, roughness:.6});
+const stripeMat = new THREE.MeshStandardMaterial({color:0xffffff});
+function makeCone(){
+  const g = new THREE.Group();
+  const c = new THREE.Mesh(new THREE.ConeGeometry(0.3,0.8,16), coneMat); c.position.y = 0.42; g.add(c);
+  const s = new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.2,0.12,16), stripeMat); s.position.y = 0.45; g.add(s);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.7,0.05,0.7), coneMat); b.position.y = 0.025; g.add(b);
+  return g;
+}
+const coinMat = new THREE.MeshStandardMaterial({color:0xffc928, emissive:0xffa000, emissiveIntensity:.6, metalness:.8, roughness:.25});
+const coinGeo = new THREE.CylinderGeometry(0.55,0.55,0.12,24); coinGeo.rotateX(Math.PI/2);
+let cones = [], coins = [];
+const props = new THREE.Group(); world.add(props);
+
+const skidGeo = new THREE.PlaneGeometry(0.26,0.45); skidGeo.rotateX(-Math.PI/2);
+const skids = [];
+for(let i=0;i<240;i++){ const m = new THREE.Mesh(skidGeo, new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0, depthWrite:false})); m.position.y = 0.015; m.visible = false; world.add(m); skids.push({m, t:0}); }
+let skidIdx = 0;
+function dropSkid(x,z,h){ const s = skids[skidIdx++ % skids.length]; s.m.position.x = x; s.m.position.z = z; s.m.rotation.y = h; s.m.visible = true; s.t = 6; }
+
+// dust particles
+const dust = [];
+const dustMat = new THREE.MeshBasicMaterial({color:0xcfc7b8, transparent:true, depthWrite:false});
+for(let i=0;i<60;i++){ const m = new THREE.Mesh(new THREE.SphereGeometry(0.18,6,4), dustMat.clone()); m.visible = false; world.add(m); dust.push({m,t:0,vx:0,vy:0,vz:0}); }
+let dustIdx = 0;
+function puff(x,z){ const d = dust[dustIdx++ % dust.length]; d.m.position.set(x,0.2,z); d.vx=(Math.random()-.5); d.vy=0.6+Math.random()*.6; d.vz=(Math.random()-.5); d.t=1; d.m.visible=true; }
+
+// ---------- state ----------
+const S = {mode:'free', state:'menu', view:'3d', placed:true, lights:false, muted:false, cam:'chase', life:false,
+  vx:0, vz:0, h:0, steer:0, vf:0, accelPrev:0, timer:0, started:false, penalties:0, score:0, best:{slalom:null, coins:0}};
+const input = {gas:0, brk:0, left:0, right:0};
+const TOY = 0.045;
+
+$('modes').onclick = e => { const b = e.target.closest('.btn'); if(!b) return; [...$('modes').children].forEach(x=>x.classList.remove('on')); b.classList.add('on'); S.mode = b.dataset.m; };
+
+function resetRun(){
+  truck.position.set(0,0,0); S.h = 0; S.vx = S.vz = S.vf = 0; S.steer = 0; S.timer = 0; S.started = false; S.penalties = 0; S.score = 0;
+  skids.forEach(s=>{s.m.visible=false; s.t=0;});
+  props.clear(); cones = []; coins = [];
+  if(S.mode === 'slalom'){
+    for(let i=1;i<=8;i++){ const c = makeCone(); c.position.set(i%2? 1.2:-1.2, 0, 9*i); props.add(c); cones.push({o:c, hit:false, vy:0, vx:0, vz:0, rx:0}); }
+    for(const x of [-4.5,4.5]){ const c = makeCone(); c.position.set(x,0,82); c.scale.setScalar(1.4); props.add(c); cones.push({o:c, hit:false, vy:0, vx:0, vz:0, rx:0, gate:true}); }
+    S.timer = 0;
+  }
+  if(S.mode === 'coins'){ for(let i=0;i<12;i++) spawnCoin(); S.timer = 60; }
+  updateInfo();
+}
+function spawnCoin(){
+  const m = new THREE.Mesh(coinGeo, coinMat); let x,z;
+  do { x = (Math.random()-.5)*50; z = (Math.random()-.5)*50; } while(Math.hypot(x - truck.position.x, z - truck.position.z) < 6);
+  m.position.set(x, 0.9, z); props.add(m); coins.push(m);
+}
+function updateInfo(){
+  const L = $('infoL'), V = $('infoV');
+  if(S.mode === 'free'){ L.textContent = 'FREE DRIVE'; V.textContent = '∞'; }
+  else if(S.mode === 'slalom'){ L.textContent = 'SLALOM'+(S.penalties?` +${S.penalties*2}s`:''); V.textContent = (S.timer + S.penalties*2).toFixed(1)+'s'; }
+  else { L.textContent = 'COINS · '+Math.ceil(S.timer)+'s'; V.textContent = S.score; }
+}
+
+// ---------- audio ----------
+let actx = null, osc, osc2, filt, gain;
+function initAudio(){
+  if(actx) return;
+  try{
+    actx = new (window.AudioContext||window.webkitAudioContext)();
+    osc = actx.createOscillator(); osc.type = 'sawtooth'; osc2 = actx.createOscillator(); osc2.type = 'triangle';
+    filt = actx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 900;
+    gain = actx.createGain(); gain.gain.value = 0;
+    osc.connect(filt); osc2.connect(filt); filt.connect(gain); gain.connect(actx.destination); osc.start(); osc2.start();
+  }catch(e){ actx = null; }
+}
+let hornNodes = null;
+function horn(on){
+  if(!actx || S.muted) return;
+  if(on && !hornNodes){
+    const g = actx.createGain(); g.gain.value = 0.12; g.connect(actx.destination);
+    hornNodes = [400,505].map(f=>{ const o = actx.createOscillator(); o.type='square'; o.frequency.value=f; o.connect(g); o.start(); return o; }); hornNodes.g = g;
+  } else if(!on && hornNodes){ hornNodes.forEach(o=>o.stop()); hornNodes.g.disconnect(); hornNodes = null; }
+}
+
+// ---------- controls ----------
+function holdBtn(el, key){
+  const on = e => { e.preventDefault(); input[key] = 1; el.classList.add('down'); try{el.setPointerCapture(e.pointerId);}catch(_){} };
+  const off = e => { input[key] = 0; el.classList.remove('down'); };
+  el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('lostpointercapture', off);
+}
+holdBtn($('gas'),'gas'); holdBtn($('brk'),'brk'); holdBtn($('left'),'left'); holdBtn($('right'),'right');
+const hb = $('bHorn');
+hb.addEventListener('pointerdown', e => { e.preventDefault(); hb.classList.add('on'); horn(true); });
+['pointerup','pointercancel','pointerleave'].forEach(ev => hb.addEventListener(ev, () => { hb.classList.remove('on'); horn(false); }));
+// keep taps on the HUD from placing the truck in AR
+ui.addEventListener('beforexrselect', e => { if(e.target.closest('.btn,.pad')) e.preventDefault(); });
+
+const keys = {};
+addEventListener('keydown', e => {
+  if(keys[e.code]) return; keys[e.code] = 1;
+  if(e.code==='KeyH') horn(true);
+  if(e.code==='KeyL') $('bLights').click();
+  if(e.code==='Escape' && S.state==='play') pause();
+});
+addEventListener('keyup', e => { keys[e.code] = 0; if(e.code==='KeyH') horn(false); });
+
+$('bLights').onclick = () => { S.lights = !S.lights; $('bLights').classList.toggle('on', S.lights); barMat.emissiveIntensity = S.lights ? 3 : .6; };
+$('bMute').onclick = () => { S.muted = !S.muted; $('bMute').classList.toggle('on', S.muted); $('bMute').textContent = S.muted ? 'Muted' : 'Sound'; };
+const VIEWS = ['chase','orbit','front','top','cockpit'];
+const VIEW_NAMES = {chase:'Chase cam', orbit:'360° orbit: drag to spin, pinch to zoom', front:'Front view', top:'Top view', cockpit:'Hood view'};
+$('bCam').onclick = () => { S.cam = VIEWS[(VIEWS.indexOf(S.cam)+1) % VIEWS.length]; if(S.cam==='orbit'){ orbit.yaw = S.h + Math.PI; } status(VIEW_NAMES[S.cam]); $('bCam').textContent = S.cam==='orbit' ? '360°' : 'View'; };
+$('bSize').onclick = () => { S.life = !S.life; $('bSize').textContent = S.life ? 'Life' : 'Toy'; applyScale(); };
+$('bPlace').onclick = () => { if(S.view === 'xr'){ S.placed = false; world.visible = false; $('hint').style.display = 'block'; } resetRun(); };
+$('bPause').onclick = () => pause();
+$('resume').onclick = () => { $('pause').style.display = 'none'; S.state = 'play'; };
+$('restart').onclick = () => { $('pause').style.display = 'none'; resetRun(); S.state = 'play'; };
+$('retry').onclick = () => { $('results').style.display = 'none'; resetRun(); S.state = 'play'; };
+$('toMenu').onclick = $('toMenu2').onclick = () => exitToMenu();
+function pause(){ if(S.state !== 'play') return; S.state = 'paused'; $('pause').style.display = 'flex'; }
+function applyScale(){ const s = S.view === 'xr' ? (S.life ? 1 : TOY) : 1; world.scale.setScalar(s); }
+function status(msg){ const s = $('status'); s.textContent = msg; s.style.display = 'block'; clearTimeout(status.t); status.t = setTimeout(()=>s.style.display='none', msg.length > 60 ? 9000 : 4500); }
+
+// ---------- modes ----------
+let xrSession = null, hitSource = null, camStream = null;
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.07,0.09,32).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({color:0x18d6ff}));
+reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+
+function enterGame(view){
+  S.view = view; S.state = 'play'; S.cam = 'chase'; $('bCam').textContent = 'View';
+  $('menu').style.display = 'none'; $('hud').style.display = 'block';
+  ground.visible = view === '3d';
+  scene.background = view === '3d' ? new THREE.Color(0x0b1118) : null;
+  scene.fog = view === '3d' ? new THREE.Fog(0x0b1118, 40, 140) : null;
+  $('bSize').style.display = view === 'xr' ? '' : 'none';
+  $('bCam').style.display = view === 'xr' ? 'none' : '';
+  applyScale(); resetRun();
+  if(view === 'xr'){ S.placed = false; world.visible = false; $('hint').style.display = 'block'; status('AR mode: truck locks to your real floor'); }
+  else { S.placed = true; world.visible = true; $('hint').style.display = 'none'; status(view === 'cam' ? 'Camera mode: full floor-locked AR needs Chrome on Android with ARCore' : '3D mode: no camera in use'); }
+}
+function showroom(){ ground.visible = true; world.visible = true; world.scale.setScalar(1); world.position.set(0,0,0); scene.background = new THREE.Color(0x0b1118); scene.fog = new THREE.Fog(0x0b1118, 40, 140); truck.position.set(0,0,0); S.h = 0; truck.rotation.y = 0; }
+function exitToMenu(){
+  S.state = 'menu'; S.view = '3d'; showroom(); ['pause','results','hud'].forEach(id => $(id).style.display = 'none'); $('menu').style.display = 'flex';
+  if(xrSession) xrSession.end();
+  if(camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream = null; $('cam').style.display = 'none'; }
+  horn(false);
+}
+
+$('play3D').onclick = () => { initAudio(); enterGame('3d'); };
+function framed(){ try{ return window.top !== window.self; }catch(e){ return true; } }
+$('playAR').onclick = async () => {
+  initAudio();
+  let why = '';
+  if(!window.isSecureContext) why = 'This page is not on a secure (https) link.';
+  else if(framed()) why = 'This copy is running inside another app\'s frame, which blocks the camera and AR. Open the direct game link in Chrome.';
+  else if(!navigator.xr) why = 'This browser has no WebXR. Use Chrome on Android, updated.';
+  try{
+    if(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')){
+      const session = await navigator.xr.requestSession('immersive-ar', {requiredFeatures:['hit-test'], optionalFeatures:['dom-overlay','light-estimation'], domOverlay:{root:ui}});
+      xrSession = session;
+      renderer.xr.setReferenceSpaceType('local');
+      await renderer.xr.setSession(session);
+      const viewerSpace = await session.requestReferenceSpace('viewer');
+      hitSource = await session.requestHitTestSource({space:viewerSpace});
+      session.addEventListener('select', () => {
+        if(!S.placed && reticle.visible){
+          world.position.setFromMatrixPosition(reticle.matrix);
+          S.placed = true; world.visible = true; reticle.visible = false; $('hint').style.display = 'none'; resetRun();
+        }
+      });
+      session.addEventListener('end', () => { xrSession = null; hitSource = null; world.position.set(0,0,0); world.visible = true; reticle.visible = false; if(S.state !== 'menu') exitToMenu(); });
+      enterGame('xr');
+      return;
+    }
+    else if(navigator.xr && !why) why = 'AR is not supported on this phone yet. Install or update "Google Play Services for AR" from the Play Store, then reopen.';
+  }catch(e){ console.warn('WebXR failed', e); why = why || ('AR could not start: ' + (e && e.message || e)); }
+  try{
+    camStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}, audio:false});
+    const v = $('cam'); v.srcObject = camStream; v.style.display = 'block'; await v.play().catch(()=>{});
+    renderer.setClearColor(0x000000, 0);
+    enterGame('cam');
+    if(why) status('Camera mode. ' + why);
+    return;
+  }catch(e){ console.warn('camera failed', e); }
+  enterGame('3d');
+  status((why || 'Camera blocked.') + ' Playing on the 3D track.');
+};
+
+// ---------- physics ----------
+const tmpV = new THREE.Vector3();
+function physics(dt){
+  const gas = input.gas || keys.ArrowUp || keys.KeyW ? 1 : 0;
+  const brk = input.brk || keys.ArrowDown || keys.KeyS || keys.Space ? 1 : 0;
+  const steerIn = ((input.left || keys.ArrowLeft || keys.KeyA) ? 1 : 0) - ((input.right || keys.ArrowRight || keys.KeyD) ? 1 : 0);
+  const fx = Math.sin(S.h), fz = Math.cos(S.h), rx = Math.cos(S.h), rz = -Math.sin(S.h);
+  let vf = S.vx*fx + S.vz*fz, vr = S.vx*rx + S.vz*rz;
+  const prev = vf;
+  if(gas) vf += (vf < 0 ? 18 : 11 * (1 - Math.max(0,vf)/34)) * dt;
+  if(brk){ if(vf > 0.4) vf -= 22*dt; else vf = Math.max(-9, vf - 7*dt); }
+  vf -= vf * (gas||brk ? 0.12 : 0.55) * dt;
+  if(!gas && !brk && Math.abs(vf) < 0.15) vf = 0;
+  const maxSteer = 0.55 / (1 + Math.abs(vf)/22);
+  S.steer += (steerIn*maxSteer - S.steer) * Math.min(1, dt*8);
+  S.h += vf / 3.9 * Math.tan(S.steer) * dt;
+  const speed = Math.abs(vf);
+  const grip = speed > 16 && Math.abs(S.steer) > 0.12 ? 2.2 : 9;
+  vr += -S.steer * vf * (speed > 16 ? 0.35 : 0) * dt * 10;
+  vr *= Math.exp(-grip*dt);
+  const nfx = Math.sin(S.h), nfz = Math.cos(S.h), nrx = Math.cos(S.h), nrz = -Math.sin(S.h);
+  S.vx = nfx*vf + nrx*vr; S.vz = nfz*vf + nrz*vr;
+  truck.position.x += S.vx*dt; truck.position.z += S.vz*dt;
+  truck.rotation.y = S.h;
+  S.vf = vf;
+  if(!S.started && speed > 0.5) S.started = true;
+  // body motion
+  const accel = (vf - prev)/Math.max(dt,1e-4); S.accelPrev += (accel - S.accelPrev)*Math.min(1,dt*6);
+  truckBody.rotation.z = THREE.MathUtils.clamp(-S.steer*vf*0.012 + vr*0.02, -0.09, 0.09);
+  truckBody.rotation.x = THREE.MathUtils.clamp(-S.accelPrev*0.004, -0.05, 0.05);
+  // wheels
+  for(const w of wheels){ w.w.rotation.z -= vf*dt/0.42; if(w.front) w.pivot.rotation.y = S.steer; }
+  tailMat.emissiveIntensity = brk ? 2.5 : .5;
+  // skids + dust
+  const sliding = Math.abs(vr) > 1.6 || (brk && vf > 12);
+  if(sliding){
+    for(const sx of [-0.95,0.95]){ const lx = sx, lz = -1.95; dropSkid(truck.position.x + rx*lx + fx*lz, truck.position.z + rz*lx + fz*lz, S.h); }
+    if(Math.random() < 0.5) puff(truck.position.x - fx*2.4, truck.position.z - fz*2.4);
+  }
+  // audio
+  if(actx && gain){
+    const t = actx.currentTime;
+    osc.frequency.setTargetAtTime(55 + speed*9, t, 0.05); osc2.frequency.setTargetAtTime(110 + speed*18, t, 0.05);
+    gain.gain.setTargetAtTime(S.muted || S.state !== 'play' ? 0 : 0.025 + Math.min(speed/30,1)*0.05 + gas*0.015, t, 0.08);
+  }
+  // HUD
+  $('spd').textContent = Math.round(speed*3.6);
+  $('gear').textContent = vf < -0.2 ? 'R' : speed < 0.2 ? 'P' : 'D';
+}
+
+function localOf(o){ // object position in truck-local frame
+  const dx = o.position.x - truck.position.x, dz = o.position.z - truck.position.z;
+  return {x: dx*Math.cos(S.h) - dz*Math.sin(S.h), z: dx*Math.sin(S.h) + dz*Math.cos(S.h)};
+}
+
+function gameplay(dt){
+  if(S.mode === 'slalom'){
+    if(S.started) S.timer += dt;
+    for(const c of cones){
+      if(!c.hit){
+        const l = localOf(c.o);
+        if(Math.abs(l.x) < 1.35 && Math.abs(l.z) < 3.15){
+          c.hit = true; S.penalties++; status('Cone hit! +2s');
+          c.vx = S.vx*0.6 + (Math.random()-.5)*3; c.vz = S.vz*0.6 + (Math.random()-.5)*3; c.vy = 3 + Math.random()*2; c.rx = 6 + Math.random()*6;
+        }
+      } else {
+        c.vy -= 9.8*dt; c.o.position.x += c.vx*dt; c.o.position.z += c.vz*dt; c.o.position.y = Math.max(0, c.o.position.y + c.vy*dt);
+        if(c.o.position.y <= 0){ c.vx *= 0.9; c.vz *= 0.9; c.vy = 0; c.rx *= 0.9; c.o.rotation.z = THREE.MathUtils.lerp(c.o.rotation.z, Math.PI/2, 0.2); }
+        else c.o.rotation.x += c.rx*dt;
+      }
+    }
+    if(truck.position.z > 82 && Math.abs(truck.position.x) < 4.5){
+      const total = S.timer + S.penalties*2;
+      const isBest = S.best.slalom === null || total < S.best.slalom; if(isBest) S.best.slalom = total;
+      showResults('Slalom complete', total.toFixed(2)+'s', `${S.penalties} cone${S.penalties===1?'':'s'} hit · Best ${S.best.slalom.toFixed(2)}s${isBest?' · NEW BEST':''}`);
+    }
+  }
+  if(S.mode === 'coins'){
+    S.timer -= dt;
+    for(let i=coins.length-1;i>=0;i--){
+      const m = coins[i]; m.rotation.y += dt*3;
+      if(Math.hypot(m.position.x - truck.position.x, m.position.z - truck.position.z) < 2.6){
+        props.remove(m); coins.splice(i,1); S.score++; spawnCoin(); beep(880 + S.score*10);
+      }
+    }
+    if(S.timer <= 0){
+      const isBest = S.score > S.best.coins; if(isBest) S.best.coins = S.score;
+      showResults("Time's up", S.score+' coins', `Best ${S.best.coins}${isBest && S.score ? ' · NEW BEST' : ''}`);
+    }
+  }
+  updateInfo();
+}
+function beep(f){ if(!actx || S.muted) return; const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; o.type = 'sine'; g.gain.setValueAtTime(0.12, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.18); o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.2); }
+function showResults(t, v, s){ S.state = 'results'; $('rTitle').textContent = t; $('rVal').textContent = v; $('rSub').textContent = s; $('results').style.display = 'flex'; }
+
+// ---------- camera follow (non-XR) ----------
+const camPos = new THREE.Vector3(0,5,-10);
+const orbit = {yaw:Math.PI, pitch:0.35, dist:10};
+// free 360 orbit: drag anywhere on the 3D view, pinch or wheel to zoom
+{
+  const el = renderer.domElement, pts = new Map(); let pinch0 = 0, dist0 = 10;
+  el.style.touchAction = 'none';
+  el.addEventListener('pointerdown', e => { pts.set(e.pointerId, {x:e.clientX, y:e.clientY}); try{el.setPointerCapture(e.pointerId);}catch(_){}
+    if(pts.size === 2){ const [a,b] = [...pts.values()]; pinch0 = Math.hypot(a.x-b.x, a.y-b.y); dist0 = orbit.dist; } });
+  el.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if(!p || S.view === 'xr') return;
+    if(pts.size === 1){
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if(S.cam !== 'orbit' && Math.hypot(dx,dy) > 6){ orbit.yaw = Math.atan2(camera.position.x - truck.position.x, camera.position.z - truck.position.z); S.cam = 'orbit'; $('bCam').textContent = '360°'; }
+      if(S.cam === 'orbit'){ orbit.yaw -= dx*0.008; orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + dy*0.006, 0.04, 1.45); }
+    } else if(pts.size === 2 && pinch0){
+      p.x = e.clientX; p.y = e.clientY; const [a,b] = [...pts.values()];
+      if(S.cam !== 'orbit'){ S.cam = 'orbit'; $('bCam').textContent = '360°'; }
+      orbit.dist = THREE.MathUtils.clamp(dist0 * pinch0 / Math.max(10, Math.hypot(a.x-b.x, a.y-b.y)), 4, 40); return;
+    }
+    p.x = e.clientX; p.y = e.clientY;
+  });
+  const up = e => { pts.delete(e.pointerId); if(pts.size < 2) pinch0 = 0; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => { e.preventDefault(); if(S.cam !== 'orbit'){ S.cam = 'orbit'; $('bCam').textContent = '360°'; } orbit.dist = THREE.MathUtils.clamp(orbit.dist * (1 + Math.sign(e.deltaY)*0.1), 4, 40); }, {passive:false});
+}
+function followCam(dt){
+  const fx = Math.sin(S.h), fz = Math.cos(S.h), p = truck.position;
+  let look = [p.x + fx*2, 1, p.z + fz*2], snap = false;
+  if(S.cam === 'orbit'){
+    const cp = Math.cos(orbit.pitch);
+    tmpV.set(p.x + Math.sin(orbit.yaw)*cp*orbit.dist, 0.6 + Math.sin(orbit.pitch)*orbit.dist, p.z + Math.cos(orbit.yaw)*cp*orbit.dist);
+    look = [p.x, 0.9, p.z]; snap = true;
+  }
+  else if(S.cam === 'top'){ tmpV.set(p.x - fx*2, 26, p.z - fz*2); look[1] = 0; }
+  else if(S.cam === 'front'){ tmpV.set(p.x + fx*8, 2.2, p.z + fz*8); look = [p.x, 1, p.z]; }
+  else if(S.cam === 'cockpit'){ tmpV.set(p.x + fx*1.2, 2.15, p.z + fz*1.2); look = [p.x + fx*12, 1.0, p.z + fz*12]; snap = true; }
+  else if(S.view === 'cam') tmpV.set(p.x - fx*8, 6.5, p.z - fz*8);
+  else tmpV.set(p.x - fx*9.5, 3.8, p.z - fz*9.5);
+  if(snap) camPos.lerp(tmpV, 1 - Math.exp(-dt*18)); else camPos.lerp(tmpV, 1 - Math.exp(-dt*4));
+  camera.position.copy(camPos);
+  camera.lookAt(look[0], look[1], look[2]);
+}
+
+// ---------- loop ----------
+const clock = new THREE.Clock();
+renderer.setAnimationLoop((t, frame) => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if(frame && hitSource && !S.placed){
+    const res = frame.getHitTestResults(hitSource);
+    if(res.length){ const pose = res[0].getPose(renderer.xr.getReferenceSpace()); reticle.visible = true; reticle.matrix.fromArray(pose.transform.matrix); }
+    else reticle.visible = false;
+  }
+  if(S.state === 'play' && S.placed){ physics(dt); gameplay(dt); }
+  else if(actx && gain) gain.gain.setTargetAtTime(0, actx.currentTime, 0.05);
+  for(const s of skids){ if(s.t > 0){ s.t -= dt; s.m.material.opacity = Math.max(0, s.t/6)*0.55; if(s.t <= 0) s.m.visible = false; } }
+  for(const d of dust){ if(d.t > 0){ d.t -= dt*1.4; d.m.position.x += d.vx*dt; d.m.position.y += d.vy*dt; d.m.position.z += d.vz*dt; d.m.scale.setScalar(1 + (1-d.t)*2.5); d.m.material.opacity = Math.max(0,d.t)*0.45; if(d.t <= 0) d.m.visible = false; } }
+  if(S.state === 'menu' && !renderer.xr.isPresenting){ S.cam = 'orbit'; orbit.yaw += dt*0.35; orbit.pitch = 0.3; orbit.dist = 9; }
+  if(S.view !== 'xr' || !renderer.xr.isPresenting) followCam(dt);
+  renderer.render(scene, camera);
+});
+
+// idle showcase behind the menu
+showroom();
+})();
+</script>
+</body>
+</html>
